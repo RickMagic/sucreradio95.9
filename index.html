@@ -2689,15 +2689,6 @@
             <select id="staffUserSelect" class="modal-select">
               <option value="" disabled selected>Seleccionar personal...</option>
               <option value="richard">Richard</option>
-              <option value="julian">Julian</option>
-              <option value="yascarlis">Yascarlis</option>
-              <option value="ruben">Ruben</option>
-              <option value="obdamel">Obdamel</option>
-              <option value="ivanys">Ivanys</option>
-              <option value="ramcelina">Ramcelina</option>
-              <option value="hector">Hector</option>
-              <option value="heliana">Heliana</option>
-              <option value="stephanie">Stephanie</option>
             </select>
           </div>
 
@@ -4281,20 +4272,76 @@
          =================================================================== */
       const STAFF_EMAIL_ENDPOINT = 'https://formsubmit.co/ajax/suradiofm@gmail.com';
       const STAFF_MAX_MB = 10;
-      const STAFF_SESSION_KEY = 'sucre_radio_staff_user';
+      const STAFF_SESSION_KEY = 'sucre_radio_staff_user_v3';
       const STAFF_HISTORY_KEY = 'sucre_radio_staff_history';
+      const STAFF_HASH_ROUNDS = 1000;
       const STAFF_USERS = [
-        { user: 'richard',   pass: 'Radio95.9', name: 'Richard',   role: 'Operador',     initials: 'RI' },
-        { user: 'julian',    pass: 'Radio95.9', name: 'Julian',    role: 'Hace de Todo', initials: 'JU' },
-        { user: 'yascarlis', pass: 'Radio95.9', name: 'Yascarlis', role: 'Operador',     initials: 'YA' },
-        { user: 'ruben',     pass: 'Radio95.9', name: 'Ruben',     role: 'Operador',     initials: 'RU' },
-        { user: 'obdamel',   pass: 'Radio95.9', name: 'Obdamel',   role: 'Operador',     initials: 'OB' },
-        { user: 'ivanys',    pass: 'Radio95.9', name: 'Ivanys',    role: 'Periodista',   initials: 'IV' },
-        { user: 'ramcelina', pass: 'Radio95.9', name: 'Ramcelina', role: 'Periodista',   initials: 'RA' },
-        { user: 'hector',    pass: 'Radio95.9', name: 'Hector',    role: 'Camarógrafo',  initials: 'HE' },
-        { user: 'heliana',   pass: 'Radio95.9', name: 'Heliana',   role: 'Secretaria',   initials: 'HL' },
-        { user: 'stephanie', pass: 'Radio95.9', name: 'Stephanie', role: 'JEFA',         initials: 'ST' }
+        {
+          user: 'richard',
+          salt: 'sr959-r1ch-8f2a',
+          passHash: '8f7b2975b71a44dbed9f5b12b776483e425f1bf469bcf97fdff13be2a0e19125',
+          name: 'Richard',
+          role: 'Administrador y Creador',
+          initials: 'RI'
+        }
       ];
+
+      function sha256Fallback(str) {
+        const rr = (v, a) => (v >>> a) | (v << (32 - a));
+        const maxWord = Math.pow(2, 32);
+        const bytes = new TextEncoder().encode(str);
+        const bitLen = bytes.length * 8;
+        const hash = [], k = [];
+        let pc = 0;
+        const comp = {};
+        for (let c = 2; pc < 64; c++) {
+          if (!comp[c]) {
+            for (let i = 0; i < 313; i += c) comp[i] = 1;
+            hash[pc] = (Math.pow(c, 0.5) * maxWord) | 0;
+            k[pc++] = (Math.pow(c, 1 / 3) * maxWord) | 0;
+          }
+        }
+        const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+        const buf = new Uint8Array(paddedLen);
+        buf.set(bytes);
+        buf[bytes.length] = 0x80;
+        const view = new DataView(buf.buffer);
+        view.setUint32(paddedLen - 8, Math.floor(bitLen / maxWord), false);
+        view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+        const w = new Array(64);
+        for (let j = 0; j < paddedLen; j += 64) {
+          const old = hash.slice(0, 8);
+          for (let i = 0; i < 64; i++) {
+            const w15 = w[i - 15], w2 = w[i - 2];
+            const a = hash[0], e = hash[4];
+            const t1 = hash[7] + (rr(e, 6) ^ rr(e, 11) ^ rr(e, 25)) + ((e & hash[5]) ^ (~e & hash[6])) + k[i] +
+              (w[i] = i < 16 ? view.getUint32(j + i * 4, false) : (w[i - 16] + (rr(w15, 7) ^ rr(w15, 18) ^ (w15 >>> 3)) + w[i - 7] + (rr(w2, 17) ^ rr(w2, 19) ^ (w2 >>> 10))) | 0);
+            const t2 = (rr(a, 2) ^ rr(a, 13) ^ rr(a, 22)) + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+            hash.unshift((t1 + t2) | 0);
+            hash[4] = (hash[4] + t1) | 0;
+            hash.pop();
+          }
+          for (let i = 0; i < 8; i++) hash[i] = (hash[i] + old[i]) | 0;
+        }
+        return hash.slice(0, 8).map(v => (v >>> 0).toString(16).padStart(8, '0')).join('');
+      }
+
+      async function hashStaffSecret(userKey, salt, secret) {
+        let digest = `${userKey}:${salt}:${secret}`;
+        const subtle = window.crypto && window.crypto.subtle;
+        if (subtle) {
+          const enc = new TextEncoder();
+          for (let i = 0; i < STAFF_HASH_ROUNDS; i++) {
+            const buf = await subtle.digest('SHA-256', enc.encode(digest));
+            digest = Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+          }
+          return digest;
+        }
+        for (let i = 0; i < STAFF_HASH_ROUNDS; i++) {
+          digest = sha256Fallback(digest);
+        }
+        return digest;
+      }
 
       const staffModal = document.getElementById('staffModal');
       const staffLogin = document.getElementById('staffLogin');
@@ -4320,8 +4367,24 @@
       const staffClearHistory = document.getElementById('staffClearHistory');
       const staffTodayList = document.getElementById('staffTodayList');
 
-      function getStaffSession() { try { return JSON.parse(sessionStorage.getItem(STAFF_SESSION_KEY)); } catch { return null; } }
-      function setStaffSession(u) { sessionStorage.setItem(STAFF_SESSION_KEY, JSON.stringify(u)); }
+      function getStaffSession() {
+        try {
+          const s = JSON.parse(sessionStorage.getItem(STAFF_SESSION_KEY));
+          if (!s) return null;
+          return STAFF_USERS.find(u => u.user === s.user && u.passHash === s.passHash) || null;
+        } catch {
+          return null;
+        }
+      }
+      function setStaffSession(u) {
+        sessionStorage.setItem(STAFF_SESSION_KEY, JSON.stringify({
+          user: u.user,
+          passHash: u.passHash,
+          name: u.name,
+          role: u.role,
+          initials: u.initials
+        }));
+      }
       function clearStaffSession() { sessionStorage.removeItem(STAFF_SESSION_KEY); }
       function getStaffHistory() { try { return JSON.parse(localStorage.getItem(STAFF_HISTORY_KEY)) || []; } catch { return []; } }
       function saveStaffHistory(list) { localStorage.setItem(STAFF_HISTORY_KEY, JSON.stringify(list.slice(0, 30))); }
@@ -4424,14 +4487,15 @@
         }
       }
 
-      function tryStaffLogin() {
+      async function tryStaffLogin() {
         const key = staffUserSelect.value;
         const pass = staffPassword.value.trim();
-        const found = STAFF_USERS.find(u => u.user === key && u.pass === pass);
-        if (found) {
-          setStaffSession(found);
+        const candidate = STAFF_USERS.find(u => u.user === key);
+        const computed = (candidate && pass) ? await hashStaffSecret(candidate.user, candidate.salt, pass) : '';
+        if (candidate && computed === candidate.passHash) {
+          setStaffSession(candidate);
           staffError.classList.add('hidden');
-          showStaffPanel(found);
+          showStaffPanel(candidate);
         } else {
           staffError.textContent = key ? 'Credenciales incorrectas. Verifica tu usuario y contraseña.' : 'Selecciona tu usuario.';
           staffError.classList.remove('hidden');
